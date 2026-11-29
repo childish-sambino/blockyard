@@ -1,0 +1,156 @@
+{
+  "title": "Cottage",
+  "origin": [
+    0,
+    0
+  ],
+  "area": [
+    -4,
+    -4,
+    24,
+    20
+  ],
+  "spawn": [
+    4,
+    1,
+    16
+  ],
+  "story": 5,
+  "exterior": "brick_block",
+  "interior": "smooth_quartz",
+  "ceiling": "smooth_quartz",
+  "floors": [
+    {
+      "rooms": [
+        {
+          "name": "Living room",
+          "area": [
+            [
+              1,
+              1,
+              8,
+              6
+            ]
+          ],
+          "floor": "oak_planks"
+        },
+        {
+          "name": "Kitchen",
+          "area": [
+            [
+              10,
+              1,
+              15,
+              6
+            ]
+          ],
+          "floor": "smooth_stone",
+          "vaulted": true
+        }
+      ],
+      "doors": [
+        {
+          "box": [
+            9,
+            3,
+            9,
+            3
+          ],
+          "h": 3
+        },
+        {
+          "box": [
+            4,
+            7,
+            4,
+            7
+          ],
+          "h": 3
+        }
+      ],
+      "windows": [
+        {
+          "box": [
+            6,
+            7,
+            7,
+            7
+          ],
+          "y": [
+            2,
+            3
+          ]
+        },
+        {
+          "box": [
+            12,
+            7,
+            13,
+            7
+          ],
+          "y": [
+            2,
+            3
+          ]
+        },
+        {
+          "box": [
+            16,
+            3,
+            16,
+            4
+          ],
+          "y": [
+            2,
+            3
+          ]
+        }
+      ]
+    }
+  ],
+  "roofs": [
+    {
+      "box": [
+        -1,
+        -1,
+        17,
+        9
+      ],
+      "base": 5
+    }
+  ],
+  "surfaces": [
+    {
+      "box": [
+        4,
+        9,
+        4,
+        18
+      ],
+      "block": "gravel"
+    }
+  ],
+  "features": [
+    {
+      "box": [
+        11,
+        1,
+        1,
+        14,
+        1,
+        1
+      ],
+      "block": "smooth_quartz"
+    }
+  ],
+  "trees": [
+    {
+      "at": [
+        20,
+        15
+      ],
+      "height": 6,
+      "radius": 3
+    }
+  ]
+}

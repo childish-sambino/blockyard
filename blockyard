@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Blockyard: run Minecraft Bedrock worlds in Docker and build mazes and houses in them. Run `blockyard --help`."""
+
+import sys
+from pathlib import Path
+
+if sys.version_info < (3, 11):
+    sys.exit(f"Blockyard needs Python 3.11 or later; this is {sys.version.split()[0]}.")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from mcworld.cli import main  # noqa: E402
+
+main()

@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f3a7a">
+<title>Minecraft dashboard</title>
+<link rel="preload" href="/static/fonts/pixelify-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/ui.css">
+<style>
+  .titlebar .run { display: flex; align-items: center; gap: 10px; }
+  main { display: grid; grid-template-columns: minmax(440px, 36%) minmax(0, 1fr); gap: 16px; padding: 12px 24px 32px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  /* Narrow: one column, players first, the leaderboard last. */
+  @media (max-width: 1000px) {
+    main { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 24px; }
+    .col { display: contents; }
+    #players-panel { order: 1; } #map-panel { order: 2; } #history-panel { order: 3; } #board-panel { order: 4; }
+  }
+
+  /* Players */
+  .player { padding: 14px 0; border-top: 1px solid var(--line); }
+  .player:first-child { border-top: 0; padding-top: 2px; }
+  .player .who { display: flex; align-items: center; gap: 10px; }
+  .avatar { width: 28px; height: 28px; display: grid; place-items: center; font: 400 16px var(--display); color: #16181c; flex: none; }
+  .gamertag { font: 400 20px var(--display); overflow-wrap: anywhere; }
+  .player .facts { margin-left: auto; display: flex; gap: 14px; color: var(--dim); font-size: 13px; white-space: nowrap; }
+  .player .facts .low { color: var(--redstone); font-weight: 650; }
+  .player .where { color: var(--dim); font-size: 14px; margin: 4px 0 0 38px; }
+  .progress { margin: 10px 0 0 38px; }
+  .progress .ptext { font-size: 14px; margin-top: 6px; }
+  .progress .ptext.lost { color: var(--redstone); }
+  .progress .ptext.won { color: var(--gold); }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0 38px; }
+  .actions button { padding: 4px 10px; font-size: 14px; }
+  .menuwrap { position: relative; }
+  .caret::after { content: ""; display: inline-block; margin-left: 7px; vertical-align: 2px; border: 4px solid transparent;
+    border-top-color: currentColor; border-bottom: 0; }
+  .menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; display: flex; flex-direction: column; min-width: 150px;
+    background: var(--well); border: 1px solid #6e4f8a; border-radius: 3px; padding: 4px; box-shadow: 0 6px 18px #0008; }
+  .menu button { background: transparent; border: 0; text-align: left; color: var(--whisper); padding: 6px 10px; }
+  .menu button:hover, .menu button:focus-visible { background: #48375a; }
+  form.whisper { display: flex; gap: 6px; margin: 8px 0 0 38px; }
+  form.whisper input { flex: 1; min-width: 0; }
+  .said { margin: 6px 0 0 38px; font-size: 14px; color: var(--whisper); min-height: 0; }
+  .said:empty { display: none; }
+  .said.bad { color: var(--redstone); }
+
+  /* The floor track: the maze seen side-on, one track per floor with the top floor on top like the 3D map. The
+     player's block sits on their floor at how far along the route they are; on a wrong branch it drops off the track. */
+  .track { display: grid; gap: 7px; }
+  .track .floor { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 6px; }
+  .track .floor b { font-weight: 400; font-size: 12px; color: var(--dim); }
+  .track .line { position: relative; height: 3px; background: var(--track); margin-right: 8px; }
+  .track .block { position: absolute; top: -5px; width: 12px; height: 12px; margin-left: -6px; background: var(--c); z-index: 1;
+    transition: left .6s ease-out; }
+  .track .block.lost { top: 5px; box-shadow: 0 0 0 2px var(--redstone); }
+  .track .exit { position: absolute; right: -8px; top: -5px; width: 8px; height: 13px; background: var(--gold); }
+  .track.won .floor:first-child .line { background: var(--gold); }
+
+  /* Map */
+  #map-panel .panel-head .muted { margin-left: auto; }
+  #maze3d canvas { display: block; max-width: 100%; background: var(--well); border-radius: 3px; }
+  #mapwrap { position: relative; width: 100%; background: var(--well); border-radius: 3px; overflow: hidden; }
+  #map { width: 100%; display: block; image-rendering: pixelated; }
+  .mazebox { position: absolute; border: 1.5px dashed #ece8df66; pointer-events: none; }
+  .dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid #fff; box-shadow: 0 0 6px #000;
+    transition: left 1.8s linear, top 1.8s linear; }
+  .dot span { position: absolute; left: 14px; top: -6px; white-space: nowrap; font: 400 16px var(--display); text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  .dot.stale { opacity: .45; }
+  .dot.hot { transform: scale(1.6); z-index: 2; }
+  #maze3d { position: relative; }
+  #maze3d canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .maplabel { font: 400 16px var(--display); background: #000b; padding: 0 6px 1px; white-space: nowrap; pointer-events: none; }
+  .maplabel.marker { color: #fff; }
+  .maplabel.hot { outline: 2px solid currentColor; outline-offset: 1px; }
+  .maptools { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .maptools label { display: flex; gap: 7px; align-items: center; font-size: 14px; }
+  .mapnote { color: var(--dim); font-size: 13px; margin-top: 8px; }
+
+  /* History */
+  [role=tablist] { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -4px 0 12px; }
+  [role=tab] { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; color: var(--dim);
+    font-weight: 600; margin-bottom: -1px; }
+  [role=tab]:hover { background: transparent; color: var(--bone); }
+  [role=tab][aria-selected=true] { color: var(--bone); border-bottom-color: var(--bone); }
+  .feed { max-height: 520px; overflow: auto; overscroll-behavior: contain; }
+  .item { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .item:first-child { border-top: 0; }
+  .item .t { color: var(--dim); font-size: 13px; padding-top: 1px; }
+  .item.win .txt { color: var(--gold); }
+  .item.death .txt { color: var(--redstone); }
+  .item .who { font: 400 16px var(--display); }
+  .item a { margin-left: 8px; white-space: nowrap; }
+  .since { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 600; color: var(--dim); font-size: 13px; padding: 0 6px 6px; }
+  td { padding: 7px 6px; border-top: 1px solid var(--line); }
+  td.num, th.num { text-align: right; }
+  td.rank { color: var(--gold); font-weight: 700; width: 28px; }
+  td.tag { font-family: var(--display); font-size: 16px; }
+</style>
+</head>
+<body>
+<header class="rail"><nav class="tabs" id="tabs" aria-label="Worlds"></nav></header>
+<div class="titlebar">
+  <h1 class="display" id="title">Minecraft</h1>
+  <div class="run">
+    <span class="state" id="status">…</span>
+    <label class="switch"><input type="checkbox" role="switch" id="power" aria-label="Run this world's server"><span></span></label>
+    <button id="cancelstop" type="button" hidden>Cancel stop</button>
+  </div>
+  <span class="spacer"></span>
+  <span class="muted" id="snapinfo"></span>
+  <button id="snap" title="Save a copy of the world now and refresh the map">Take snapshot</button>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<main>
+  <div class="col">
+  <section class="panel" id="players-panel" aria-labelledby="players-h">
+    <h2 id="players-h">Players</h2>
+    <div id="players"></div>
+    <p class="empty" id="players-empty">Loading…</p>
+  </section>
+  <section class="panel" id="board-panel" aria-labelledby="board-h">
+    <h2 id="board-h">Fastest escapes</h2>
+    <div id="board"></div>
+  </section>
+  </div>
+  <div class="col">
+  <section class="panel" id="map-panel" aria-labelledby="map-h">
+    <div class="panel-head"><h2 id="map-h">Map</h2><span class="muted">Drag to turn, scroll to zoom, or click it and use the arrow keys.</span></div>
+    <div id="map3dwrap" hidden>
+      <div id="maze3d"></div>
+      <div class="maptools">
+        <label><input type="checkbox" id="showroute"> Show the route (spoilers)</label>
+        <button type="button" id="resetview">Reset view</button>
+        <span class="muted">Floors are spread apart. A red line is a player's way back to the route.</span>
+      </div>
+    </div>
+    <div id="mapwrap"><img id="map" alt="Map of the world from the latest snapshot, with a dot for each player"><div class="mazebox" id="mazebox"></div></div>
+    <div class="mapnote">Terrain is from the latest snapshot. Dots move live, and north is up.</div>
+  </section>
+  <section class="panel" id="history-panel" aria-labelledby="history-h">
+    <h2 id="history-h" class="sr">History</h2>
+    <div role="tablist" aria-label="History">
+      <button role="tab" id="tab-activity" aria-controls="activity" aria-selected="true">Activity</button>
+      <button role="tab" id="tab-builds" aria-controls="builds" aria-selected="false" tabindex="-1">Builds</button>
+      <button role="tab" id="tab-changes" aria-controls="changes-panel" aria-selected="false" tabindex="-1">What changed</button>
+      <button role="tab" id="tab-sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
+    </div>
+    <div role="tabpanel" id="activity" aria-labelledby="tab-activity" class="feed"></div>
+    <div role="tabpanel" id="builds" aria-labelledby="tab-builds" class="feed" hidden></div>
+    <div role="tabpanel" id="changes-panel" aria-labelledby="tab-changes" hidden>
+      <div class="since"><label for="since" class="muted">Since the snapshot from</label><select id="since"></select></div>
+      <div id="changes" class="feed"></div>
+    </div>
+    <div role="tabpanel" id="sessions" aria-labelledby="tab-sessions" class="feed" hidden></div>
+  </section>
+  </div>
+</main>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.170.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/"}}</script>
+<script type="module" src="/maze3d.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const el = (tag, attrs = {}, ...children) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v);
+  }
+  for (const k of children) if (k != null) n.append(k);
+  return n;
+};
+// Each player gets one Minecraft dye color everywhere (card, map, feed), from a list that avoids the state colors.
+const PLAYER_COLORS = ["#3ab3da", "#f9801d", "#f38baa", "#169c9c", "#e9ecec", "#c49060"];
+const colorOf = (name) => PLAYER_COLORS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7) % PLAYER_COLORS.length];
+window.playerColor = colorOf;  // maze3d.js colors its dots and labels the same way
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const plain = (title) => String(title || "").replace(/§./g, "");
+let mapSnap = null, lastSnaps = "", running = false;
+// Which world this page shows; blank lets the server pick (the left-most running world).
+let W = new URLSearchParams(location.search).get("w") || "";
+const withW = (u) => (W ? `${u}${u.includes("?") ? "&" : "?"}w=${encodeURIComponent(W)}` : u);
+
+function toast(text, ok) {
+  const t = $("toast");
+  t.textContent = text;
+  t.className = ok ? "show" : "show bad";
+  clearTimeout(t.timer);
+  t.timer = setTimeout(() => (t.className = ok ? "" : "bad"), ok ? 3000 : 6000);
+}
+
+// --- tabs and the run switch ----------------------
+
+let thisWorld = null;
+let lastState = null;
+let holdUntil = 0;  // a poll before this would read a world's run file before the run has written it
+
+// Show the worlds a power request returned (the launched ones already marked busy), then let the run write its file before the next poll.
+function applyWorlds(worlds) {
+  thisWorld = worlds.find((w) => w.name === W) || null;
+  renderTabs(worlds);
+  if (lastState) renderRun(lastState);
+  holdUntil = Date.now() + 2000;
+}
+
+async function loadWorlds() {
+  return fetch("/api/worlds").then((r) => r.json());
+}
+
+function renderTabs(worlds) {
+  const tabs = [];
+  for (const w of worlds) {
+    const meta = w.busy ? `${w.busy}…` : w.online.length ? `${w.online.length} playing` : w.running ? "" : "off";
+    const a = el("a", { href: `/?w=${encodeURIComponent(w.name)}`, title: plain(w.title) },
+      el("span", { class: `led ${w.busy ? "busy" : w.running ? "up" : ""}` }), el("span", { class: "label", text: plain(w.title) }),
+      meta ? el("span", { class: "meta", text: meta }) : null);
+    if (w.name === W) a.setAttribute("aria-current", "page");
+    tabs.push(a);
+  }
+  $("tabs").replaceChildren(...tabs);
+}
+
+function renderRun(state) {
+  const w = thisWorld || {};
+  const sw = $("power");
+  if (!sw.disabled) sw.checked = w.busy ? w.busy === "starting" : state.running;
+  sw.disabled = !!w.busy || !("busy" in w);
+  const st = $("status");
+  const n = state.players.length;
+  st.className = `state ${w.busy ? "busy" : w.failed ? "bad" : state.running ? "on" : ""}`;
+  st.replaceChildren(w.busy ? (w.busy === "starting" ? "Starting…" : "Stopping…") : w.failed ? w.failed : state.running
+    ? (n ? `Running, ${n} playing` : "Running") : "Stopped");
+  $("cancelstop").hidden = !w.cancellable;
+}
+
+$("cancelstop").onclick = async () => {
+  const b = $("cancelstop");
+  b.disabled = true;
+  const r = await post({ name: W, cancel: true });
+  b.disabled = false;
+  toast(r.ok ? "Stop cancelled; the players were told the server is staying up" : r.error, r.ok);
+  if (r.ok && r.worlds) applyWorlds(r.worlds); else tick();
+};
+
+async function post(body) {
+  try {
+    const r = await fetch("/api/power", { method: "POST", headers: { "Content-Type": "application/json", "X-Blockyard": "1" },
+                                           body: JSON.stringify(body) });
+    return await r.json();
+  } catch {
+    return { ok: false, error: "couldn't reach the dashboard (it may be restarting); try again" };
+  }
+}
+
+$("power").addEventListener("change", async () => {
+  const sw = $("power"), on = sw.checked;
+  sw.disabled = true;
+  let r = await post({ name: W, on });
+  if (!r.ok && r.online && confirm(`${r.error}. Press OK to warn them in game and stop the server in 30 seconds.`)) {
+    r = await post({ name: W, on: false, force: true });
+  }
+  sw.disabled = false;
+  if (r.ok && r.worlds) { applyWorlds(r.worlds); return; }
+  if (!r.ok) { sw.checked = !on; if (!r.online) toast(r.error || "couldn't change it", false); }
+  tick();
+});
+
+// --- players: one row per player, built once and updated in place so clicks and typing survive the refresh ----
+
+const rows = new Map();  // name -> row parts
+
+function playerRow(n) {
+  const r = { n };
+  r.time = el("span");
+  r.health = el("span");
+  r.where = el("div", { class: "where" });
+  r.track = el("div", { class: "track", "aria-hidden": "true", style: `--c:${colorOf(n)}` });
+  r.block = el("i", { class: "block" });
+  r.exit = el("i", { class: "exit", title: "The exit" });
+  r.ptext = el("div", { class: "ptext" });
+  r.progress = el("div", { class: "progress" }, r.track, r.ptext);
+  r.said = el("div", { class: "said", role: "status", "aria-live": "polite" });
+  const button = (text, action, title) => {
+    const b = el("button", { class: "mischief", type: "button", text });
+    if (title) b.title = title;
+    b.onclick = () => act(r, action, "", b);
+    return b;
+  };
+  r.hints = el("span", { style: "display:contents" }, button("Nudge", "nudge", "The maze whispers which way to go"),
+    button("Show the way", "show_way", "Light up the next stretch of the way for 20 seconds"));
+  const whisperBtn = el("button", { class: "mischief", type: "button", "aria-expanded": "false", text: "Whisper" });
+  const spookBtn = el("button", { class: "mischief caret", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", text: "Spook" });
+  const menu = el("div", { class: "menu", role: "menu", hidden: "" });
+  const closeMenu = (focus) => { menu.hidden = true; spookBtn.setAttribute("aria-expanded", "false"); if (focus) spookBtn.focus(); };
+  for (const [action, text] of [["thunder", "Thunder"], ["darkness", "Darkness"], ["sound", "Creepy sound"], ["bats", "Bats"]]) {
+    const item = el("button", { type: "button", role: "menuitem", text });
+    item.onclick = () => { closeMenu(true); act(r, action, "", spookBtn); };
+    menu.append(item);
+  }
+  spookBtn.onclick = () => {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    spookBtn.setAttribute("aria-expanded", String(open));
+    if (open) menu.querySelector("button").focus();
+  };
+  menu.addEventListener("keydown", (e) => {
+    const items = [...menu.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(true); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  });
+  // Tabbing away closes it; a click elsewhere is handled once for every menu, below. Safari doesn't focus a clicked
+  // button, so closing on any focus loss would hide the menu before the click on an item lands.
+  menu.addEventListener("focusout", (e) => { if (e.relatedTarget && !e.relatedTarget.closest(".menuwrap")) closeMenu(false); });
+  const input = el("input", { type: "text", maxlength: "80", "aria-label": `What should the maze whisper to ${n}?`,
+                              placeholder: "Like: look behind you…", autocomplete: "off" });
+  const form = el("form", { class: "whisper", hidden: "" }, input, el("button", { class: "mischief", type: "submit", text: "Send" }));
+  const closeWhisper = () => { form.hidden = true; whisperBtn.setAttribute("aria-expanded", "false"); };
+  whisperBtn.onclick = () => {
+    const open = form.hidden;
+    form.hidden = !open;
+    whisperBtn.setAttribute("aria-expanded", String(open));
+    if (open) input.focus();
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeWhisper(); whisperBtn.focus(); } });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    if (await act(r, "message", text, form.querySelector("button"))) { input.value = ""; closeWhisper(); }
+  };
+  r.el = el("article", { class: "player" },
+    el("div", { class: "who" }, el("span", { class: "avatar", style: `background:${colorOf(n)}`, "aria-hidden": "true", text: n[0] }),
+       el("span", { class: "gamertag", text: n }), el("span", { class: "facts" }, r.time, r.health)),
+    r.where, r.progress,
+    el("div", { class: "actions" }, r.hints, whisperBtn, el("span", { class: "menuwrap" }, spookBtn, menu)),
+    form, r.said);
+  // Pointing at a player, or tabbing into their row, picks them out on the map.
+  const hot = (on) => {
+    window.mazeMap?.highlight(on ? n : null);
+    document.querySelector(`.dot[data-n="${CSS.escape(n)}"]`)?.classList.toggle("hot", on);
+  };
+  r.el.addEventListener("pointerenter", () => hot(true));
+  r.el.addEventListener("pointerleave", () => hot(false));
+  r.el.addEventListener("focusin", () => hot(true));
+  r.el.addEventListener("focusout", (e) => { if (!r.el.contains(e.relatedTarget)) hot(false); });
+  return r;
+}
+
+document.addEventListener("pointerdown", (e) => {
+  for (const menu of document.querySelectorAll(".menu:not([hidden])")) {
+    const wrap = menu.closest(".menuwrap");
+    if (wrap.contains(e.target)) continue;
+    menu.hidden = true;
+    wrap.querySelector("[aria-haspopup]").setAttribute("aria-expanded", "false");
+  }
+});
+
+function updateRow(r, p, floors, sessions) {
+  const open = sessions.find((s) => s.n === p.n && !s.end);
+  r.time.textContent = open ? `On for ${open.mins} min` : "";
+  r.health.textContent = p.health != null ? `Health ${p.health} of 20` : "";
+  r.health.className = p.health != null && p.health < 6 ? "low" : "";
+  r.where.textContent = p.where ? (p.mode ? `${p.where}, ${p.mode} mode` : p.where) : "Joining…";
+  const prog = p.progress;
+  r.progress.hidden = !prog;
+  r.hints.hidden = !prog || !!prog.room;
+  if (!prog) return;
+  const count = Math.max(floors || 0, prog.floor);
+  if (r.track.children.length !== count) {
+    r.track.replaceChildren(...Array.from({ length: count }, (_, i) =>
+      el("div", { class: "floor" }, el("b", { text: `F${count - i}` }), el("div", { class: "line" }))));
+    r.track.querySelector(".line").append(r.exit);  // the exit is at the end of the top floor
+  }
+  r.track.children[count - prog.floor].querySelector(".line").append(r.block);
+  r.block.style.left = `${prog.room ? 100 : prog.pct}%`;
+  r.block.classList.toggle("lost", !prog.on_route);
+  r.track.classList.toggle("won", !!prog.room);
+  r.ptext.className = `ptext ${prog.room ? "won" : prog.on_route ? "" : "lost"}`;
+  r.ptext.textContent = prog.room ? "In the treasure room!"
+    : `Floor ${prog.floor} of ${count}, ${prog.pct}% of the way${prog.on_route ? "" : ", on a wrong branch"}`;
+}
+
+function renderPlayers(state) {
+  const list = $("players");
+  const names = new Set(state.players.map((p) => p.n));
+  for (const [n, r] of rows) if (!names.has(n)) { r.el.remove(); rows.delete(n); }
+  state.players.forEach((p, i) => {
+    let r = rows.get(p.n);
+    if (!r) rows.set(p.n, (r = playerRow(p.n)));
+    if (list.children[i] !== r.el) list.insertBefore(r.el, list.children[i] || null);
+    updateRow(r, p, state.floors, state.sessions);
+  });
+  $("players-empty").hidden = state.players.length > 0;
+  $("players-empty").textContent = state.running ? "Nobody's on right now."
+    : "This world's server is off. Switch it on above to let players in.";
+}
+
+// Runs one control on a player and shows what happened under them. Returns whether it worked.
+async function act(r, action, text, button) {
+  button.disabled = true;
+  r.said.className = "said";
+  r.said.textContent = "Sending…";
+  let out;
+  try {
+    const res = await fetch(withW("/api/action"), { method: "POST", headers: { "Content-Type": "application/json", "X-Blockyard": "1" },
+                                                        body: JSON.stringify({ player: r.n, action, text }) });
+    out = res.headers.get("Content-Type")?.includes("json") ? await res.json() : { ok: false, said: await res.text() };
+  } catch {
+    out = { ok: false, said: "couldn't reach the dashboard; try again" };
+  }
+  button.disabled = false;
+  r.said.className = out.ok ? "said" : "said bad";
+  r.said.textContent = out.said || (out.ok ? "Done" : "That didn't work");
+  clearTimeout(r.saidTimer);
+  if (out.ok) r.saidTimer = setTimeout(() => (r.said.textContent = ""), 8000);  // an error stays until the next try
+  return !!out.ok;
+}
+
+// --- leaderboard and history ---------------------------------------------------------------
+
+function renderBoard(state) {
+  $("board-panel").hidden = !(state.map.maze || state.board.length);
+  const key = JSON.stringify(state.board);
+  if ($("board").dataset.key === key) return;
+  $("board").dataset.key = key;
+  $("board").innerHTML = state.board.length
+    ? `<table><thead><tr><th class="sr">Rank</th><th>Player</th><th class="num">Time</th></tr></thead><tbody>${state.board.map(([n, s], i) =>
+        `<tr><td class="rank">${i + 1}</td><td class="tag">${esc(n)}</td><td class="num">${clock(s)}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="empty">No one has escaped this maze yet.</p>`;
+}
+
+function viewLink(f) {
+  const [lo, hi] = f.box;
+  return withW(`/view?lo=${lo.join(",")}&hi=${hi.join(",")}&title=${encodeURIComponent(`${f.n}'s build`)}&after=${encodeURIComponent(f.ts)}`);
+}
+
+// Lists are only rewritten when their content changes, so a selection or a scroll position survives the refresh.
+function setList(id, key, html) {
+  const box = $(id);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = html;
+}
+
+function feedItem(f) {
+  return `<div class="item ${f.kind}"><div class="t">${esc(f.time)}</div><div class="txt">${f.n ? `<span class="who">${esc(f.n)}</span> ` : ""}${esc(f.text)}${
+    f.box ? `<a href="${viewLink(f)}" target="_blank" rel="noopener">View in 3D</a>` : ""}</div></div>`;
+}
+
+function renderHistory(state) {
+  const feedKey = `${state.feed.length}:${state.feed[0]?.ts || ""}`;
+  setList("activity", feedKey, state.feed.length ? state.feed.map(feedItem).join("") : `<p class="empty">Nothing yet.</p>`);
+  const builds = state.feed.filter((f) => f.kind === "build").slice(0, 30);
+  const pins = state.pins.map((p) => `<div class="item"><div class="t">Pinned</div><div class="txt">${esc(p.title)}<a href="${
+    withW(`/view?lo=${p.lo.join(",")}&hi=${p.hi.join(",")}&title=${encodeURIComponent(p.title)}`)}" target="_blank" rel="noopener">View in 3D</a></div></div>`);
+  setList("builds", `${feedKey}:${JSON.stringify(state.pins)}`, pins.length + builds.length
+    ? [...pins, ...builds.map(feedItem)].join("") : `<p class="empty">No builds logged yet.</p>`);
+  setList("sessions", JSON.stringify(state.sessions), state.sessions.length
+    ? `<table><thead><tr><th>Player</th><th>Started</th><th class="num">Played</th></tr></thead><tbody>${state.sessions.map((s) =>
+        `<tr><td class="tag">${esc(s.n)}</td><td class="muted">${esc(s.start)}</td><td class="num">${s.end ? `${s.mins} min`
+          : `<span class="state on">On now, ${s.mins} min</span>`}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="empty">No sessions yet.</p>`);
+}
+
+const tabs = [...document.querySelectorAll("[role=tab]")];
+function selectTab(tab, focus) {
+  for (const t of tabs) {
+    const on = t === tab;
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+    $(t.getAttribute("aria-controls")).hidden = !on;
+  }
+  if (focus) tab.focus();
+  history.replaceState(null, "", `${location.search}#${tab.id.slice(4)}`);
+}
+for (const t of tabs) {
+  t.onclick = () => selectTab(t, false);
+  t.onkeydown = (e) => {
+    const i = tabs.indexOf(t);
+    if (e.key === "ArrowRight") selectTab(tabs[(i + 1) % tabs.length], true);
+    if (e.key === "ArrowLeft") selectTab(tabs[(i - 1 + tabs.length) % tabs.length], true);
+  };
+}
+const fromHash = tabs.find((t) => t.id === `tab-${location.hash.slice(1)}`);
+if (fromHash) selectTab(fromHash, false);
+
+function renderSnapshots(state) {
+  const latest = state.snapshots[0];
+  $("snapinfo").textContent = latest ? `Last snapshot ${latest.time}` : "No snapshots yet";
+  const key = state.snapshots.map((s) => s.name).join();
+  if (key === lastSnaps) return;
+  lastSnaps = key;
+  const sel = $("since"), keep = sel.value;
+  sel.innerHTML = state.snapshots.slice(1).map((s) => `<option value="${esc(s.name)}">${esc(s.time)}${s.tag ? ` (${esc(s.tag)})` : ""}</option>`).join("");
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  loadChanges();
+}
+
+async function loadChanges() {
+  const since = $("since").value;
+  $("since").disabled = !since;
+  if (!since) { $("changes").innerHTML = `<p class="empty">This needs at least two snapshots.</p>`; return; }
+  $("changes").innerHTML = `<p class="empty">Comparing…</p>`;
+  try {
+    const r = await fetch(withW(`/api/changes?since=${encodeURIComponent(since)}`)).then((r) => r.json());
+    $("changes").innerHTML = r.clusters.length ? r.clusters.map((c) => `<div class="item"><div class="t">${c.count} blocks</div>
+      <div class="txt">${esc(c.text)} <span class="muted">${esc(c.where)}</span><a href="${withW(`/change?since=${encodeURIComponent(r.before)}&i=${c.i}`)}"
+      target="_blank" rel="noopener">View in 3D</a></div></div>`).join("") : `<p class="empty">Nothing changed outside the maze.</p>`;
+  } catch {
+    $("changes").innerHTML = `<p class="empty">Couldn't compare the snapshots; pick one again to retry.</p>`;
+  }
+}
+$("since").onchange = loadChanges;
+$("resetview").onclick = () => window.mazeMap?.resetView();
+
+$("snap").onclick = async () => {
+  const b = $("snap");
+  b.disabled = true; b.textContent = "Saving…";
+  try {
+    const r = await fetch(withW("/api/snapshot"), { method: "POST", headers: { "X-Blockyard": "1" } });
+    if (!r.ok) toast(`The snapshot failed: ${(await r.text()).replace(/^error: /, "")}`, false);
+    await tick();
+  } catch {
+    toast("Couldn't reach the dashboard to take a snapshot; try again", false);
+  } finally { b.disabled = false; b.textContent = "Take snapshot"; }
+};
+
+// --- the 2D map, for worlds without a maze ------------------------------------------------
+
+function renderMap(state) {
+  const m = state.map;
+  if (m.snapshot !== mapSnap) {
+    mapSnap = m.snapshot;
+    $("map").src = m.snapshot ? withW(`/map.png?s=${encodeURIComponent(m.snapshot)}`) : "";
+  }
+  const w = m.x2 - m.x1 + 1, h = m.z2 - m.z1 + 1;
+  $("mapwrap").style.aspectRatio = `${w} / ${h}`;
+  const mb = $("mazebox");
+  if (m.maze) {
+    Object.assign(mb.style, { left: `${(100 * (m.maze.x1 - m.x1)) / w}%`, top: `${(100 * (m.maze.z1 - m.z1)) / h}%`,
+      width: `${(100 * (m.maze.x2 - m.maze.x1 + 1)) / w}%`, height: `${(100 * (m.maze.z2 - m.maze.z1 + 1)) / h}%`, display: "block" });
+  } else mb.style.display = "none";
+  const seen = new Set();
+  for (const p of state.players) {
+    if (p.x === undefined) continue;
+    seen.add(p.n);
+    let dot = document.querySelector(`.dot[data-n="${CSS.escape(p.n)}"]`);
+    if (!dot) {
+      dot = el("div", { class: "dot", "data-n": p.n, style: `background:${colorOf(p.n)}` }, el("span", { text: p.n }));
+      $("mapwrap").append(dot);
+    }
+    const cx = Math.min(Math.max(p.x, m.x1), m.x2), cz = Math.min(Math.max(p.z, m.z1), m.z2);
+    dot.style.left = `${(100 * (cx - m.x1)) / w}%`;
+    dot.style.top = `${(100 * (cz - m.z1)) / h}%`;
+    dot.classList.toggle("stale", p.age > 10);
+  }
+  document.querySelectorAll(".dot").forEach((d) => { if (!seen.has(d.dataset.n)) d.remove(); });
+}
+
+// --- refresh ------------------------------------------------------------------------------
+
+async function tick() {
+  if (Date.now() < holdUntil) return;
+  try {
+    const [state, worlds] = await Promise.all([fetch(withW("/api/state")).then((r) => r.json()), loadWorlds().catch(() => null)]);
+    if (window.mazeMap && window.mazeMap.world !== state.world) {
+      const hasMaze = await window.mazeMap.load(state.world);
+      $("mapwrap").hidden = hasMaze;
+    }
+    window.mazeMap?.update(state);
+    W = state.world;
+    if (worlds) { thisWorld = worlds.find((w) => w.name === W) || null; renderTabs(worlds); }
+    $("title").textContent = plain(state.title);
+    document.title = plain(state.title);
+    lastState = state;
+    renderRun(state);
+    renderMap(state); renderPlayers(state); renderBoard(state); renderHistory(state); renderSnapshots(state);
+  } catch (e) {
+    $("status").className = "state bad";
+    $("status").textContent = "The dashboard can't reach its server";
+  }
+}
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>
