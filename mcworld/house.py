@@ -29,6 +29,8 @@ walls get a second layer: brick (or siding) outside, the interior finish inside.
       "fences": [{"from": [x, z], "to": [x, z], "block": "spruce_fence", "height": 2}],
       "gazebos": [{"box": [x1, z1, x2, z2], "height": 3, "post": "...", "roof": "..."}],
       "trees": [{"at": [x, z], "height": 7, "radius": 4}],
+      "keeps": [{"name": "tree", "box": [x1, y1, z1, x2, y2, z2]}],  # holiday spots whose player changes come back
+                                                 # next season (y1 >= 1, at most 64 across)
       "plots": [{"area": [x1, z1, x2, z2], "border": "blue_concrete",  # lots newcomers claim; only the owner builds there
                  "sign": [x, y, z]}],          # a sign the world script keeps showing the owner's name
       "overlay": true,                           # adds to what's there: the first build doesn't clear the area
@@ -39,11 +41,20 @@ walls get a second layer: brick (or siding) outside, the interior finish inside.
     }
 
 With the world's `holiday_lights` on, a band of colored lights runs under every eave.
+
+A `keep` is a holiday piece players can change, like a tree with rooms inside. When a build takes the holiday
+pieces down, it first saves everything in the keep's box as a structure in the world, then clears the box
+(players' additions too) and puts back the blueprint's other blocks there. When they go back up, the saved
+copy is loaded over the new build, so what players made comes back, as long as the blueprint's holiday blocks
+in that box haven't changed; when they have, the copy stays saved and the build says so.
 Blockyard ships `examples/blueprints/cottage.json`.
 """
 
+import hashlib
 import json
 import random
+import re
+import time
 
 from . import backup as B
 from . import coaster as R
@@ -460,6 +471,7 @@ def build(world, server_cfg, full=False):
     for name in names(world):
         bp = load_blueprint(name)
         bp["holiday_lights"] = world.holiday_lights
+        check_keeps(name, bp)
         plans[name] = (bp, Plan(bp).build())
         leaking = leaks(plans[name][1])
         if leaking:
@@ -482,12 +494,50 @@ def build(world, server_cfg, full=False):
     print(f"Saved a snapshot of the result for the dashboard: {B.take(world.name, 'built').name}")
 
 
+# Blocks that need the one above or below them: placed before it, a lantern pops off and drops as an item.
+ATTACHED = re.compile(r"^(\w+_)?(lantern|chain|carpet|torch)\b")
+
+
 def placing(blocks, at):
-    """Fill commands for blocks, water last: fills go in by position, and water placed before the walls
-    around it runs out, floods whatever is below and waterlogs blocks it reaches, which then leak for good."""
-    dry = {p: b for p, b in blocks.items() if b != "water"}
+    """Fill commands for blocks. Fills go in by position, so blocks that hang from or stand on another go in
+    after every solid block, top down so a lantern's chain is there first. Water goes last: placed before the
+    walls around it, it runs out, floods whatever is below and waterlogs blocks it reaches, which then leak for good."""
     wet = {p: b for p, b in blocks.items() if b == "water"}
-    return P.fill_runs(dry, at) + P.fill_runs(wet, at)
+    attached = {p: b for p, b in blocks.items() if ATTACHED.match(b)}
+    dry = {p: b for p, b in blocks.items() if p not in wet and p not in attached}
+    out = P.fill_runs(dry, at)
+    for y in sorted({p[1] for p in attached}, reverse=True):
+        out += P.fill_runs({p: b for p, b in attached.items() if p[1] == y}, at)
+    return out + P.fill_runs(wet, at)
+
+
+def kept(world_name, name):
+    """The keeps a blueprint saved when its holiday pieces last came down: keep name -> structure and design."""
+    return S.data_dir(world_name) / f"house-kept-{name}.json"
+
+
+def structure_name(name, keep):
+    return "blockyard_" + re.sub(r"[^a-z0-9_]", "_", f"{name}_{keep['name']}".lower())
+
+
+def inside(p, box):
+    x1, y1, z1, x2, y2, z2 = box
+    return min(x1, x2) <= p[0] <= max(x1, x2) and min(y1, y2) <= p[1] <= max(y1, y2) and min(z1, z2) <= p[2] <= max(z1, z2)
+
+
+def design(bp, keep):
+    """A fingerprint of the holiday blocks the blueprint puts in a keep's box."""
+    lit = Plan({**bp, "holiday_lights": True}).build()
+    unlit = Plan({**bp, "holiday_lights": False}).build()
+    blocks = sorted((p, b) for p, b in lit.items() if inside(p, keep["box"]) and unlit.get(p) != b)
+    return hashlib.sha256(json.dumps(blocks).encode()).hexdigest()[:16]
+
+
+def check_keeps(name, bp):
+    for keep in bp.get("keeps", []):
+        x1, y1, z1, x2, y2, z2 = keep["box"]
+        if min(y1, y2) < 1 or abs(x2 - x1) >= 64 or abs(z2 - z1) >= 64:
+            raise SystemExit(f"{name}'s keep {keep['name']!r} has to start above the ground and be at most 64 blocks across.")
 
 
 def _build_one(world, name, bp, plan, full, spawn):
@@ -505,12 +555,27 @@ def _build_one(world, name, bp, plan, full, spawn):
     S.run(["tickingarea remove mcworld_house", f"tickingarea add {x1 + ox} 0 {z1 + oz} {x2 + ox} 0 {z2 + oz} mcworld_house true"])
     S.wait_loaded((x1 + ox, 100, z1 + oz))
     S.wait_loaded((x2 + ox, 100, z2 + oz))
+    keeps, season = bp.get("keeps", []) if last else [], None
+    if keeps and last.get("holiday", bp["holiday_lights"]) != bp["holiday_lights"]:
+        season = "starting" if bp["holiday_lights"] else "ending"
     if last:
         gy = last["gy"]
         todo = changes(old, plan)
-        print(f"{name}: changing {len(todo)} blocks from the last build; everything else stays as it is.")
         at = lambda p: f"{p[0] + ox} {p[1] + gy} {p[2] + oz}"
-        cmds = placing(todo, at)
+        cmds = []
+        if season == "ending":
+            # Save what's in each keep as it stands, then clear it and put back the blueprint's other blocks there.
+            saved = {}
+            for keep in keeps:
+                kx1, ky1, kz1, kx2, ky2, kz2 = keep["box"]
+                sid = structure_name(name, keep)
+                cmds.append(f"structure save {sid} {at((kx1, ky1, kz1))} {at((kx2, ky2, kz2))} true disk true")
+                cmds += [f"fill {at((kx1, y, kz1))} {at((kx2, y, kz2))} air" for y in range(min(ky1, ky2), max(ky1, ky2) + 1)]
+                todo.update({p: b for p, b in plan.items() if inside(p, keep["box"])})
+                saved[keep["name"]] = {"structure": sid, "design": design(bp, keep), "saved": time.strftime("%Y-%m-%d %H:%M")}
+            print(f"{name}: saving what players made in {', '.join(k['name'] for k in keeps)} for next season.")
+        print(f"{name}: changing {len(todo)} blocks from the last build; everything else stays as it is.")
+        cmds += placing(todo, at)
     elif bp.get("overlay"):
         # Added to what's already there: take the ground from the other blueprints and place only its own blocks.
         built = [record(world.name, n) for n in names(world) if n != name]
@@ -549,7 +614,23 @@ def _build_one(world, name, bp, plan, full, spawn):
         for p, got in list(wrong.items())[:10]:
             print(f"   {p}: found {got}")
         raise S.ServerError(f"{len(wrong)} of {len(checks)} checked blocks didn't match the blueprint")
-    record_file.write_text(json.dumps({"gy": gy, "origin": [ox, oz], "blocks": [[*p, b] for p, b in sorted(plan.items())]}))
+    if season == "ending":
+        kept(world.name, name).write_text(json.dumps(saved, indent=2))
+    if season == "starting" and kept(world.name, name).exists():
+        saved = json.loads(kept(world.name, name).read_text())
+        for keep in keeps:
+            was = saved.get(keep["name"])
+            if not was:
+                continue
+            if was["design"] != design(bp, keep):
+                print(f"{name}: {keep['name']} changed since players' changes were saved on {was['saved']}, so they "
+                      f"stay saved instead of going back (`structure load {was['structure']}` puts them back by hand).")
+                continue
+            kx1, ky1, kz1, kx2, ky2, kz2 = keep["box"]
+            S.run([f"structure load {was['structure']} {min(kx1, kx2) + ox} {min(ky1, ky2) + gy} {min(kz1, kz2) + oz}"])
+            print(f"{name}: put back what players made in {keep['name']} last season (saved {was['saved']}).")
+    record_file.write_text(json.dumps({"gy": gy, "origin": [ox, oz], "holiday": bool(bp.get("holiday_lights")),
+                                       "blocks": [[*p, b] for p, b in sorted(plan.items())]}))
     S.run(["tickingarea remove mcworld_house"])
     print(f"{name}: built. Read back {len(checks)} blocks; all match.")
     if spawn:

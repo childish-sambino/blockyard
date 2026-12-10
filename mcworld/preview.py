@@ -63,8 +63,9 @@ def floor_png(plan, f, cell=20):
     return R.png((x2 - x1 + 1) * cell, (z2 - z1 + 1) * cell, rows)
 
 
-def run(name, views=None):
+def run(name, views=None, holiday=False):
     bp = H.load_blueprint(name)
+    bp["holiday_lights"] = holiday
     plan = H.Plan(bp)
     blocks = plan.build()
     for x, y, z in H.leaks(blocks):

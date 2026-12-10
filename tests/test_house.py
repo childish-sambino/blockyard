@@ -135,7 +135,7 @@ class Rebuilding(unittest.TestCase):
             H.build(mock.Mock(blueprint=names, holiday_lights=holiday), None, full=full)
         self.spawns = [c for c in commands if c.startswith("setworldspawn")]
         self.snapshots = [c.args for c in take.call_args_list]
-        return [c for c in commands if c.startswith(("fill", "setblock"))]
+        return [c for c in commands if c.startswith(("fill", "setblock", "structure"))]
 
     def test_only_the_blocks_the_blueprint_changed_are_placed(self):
         with tempfile.TemporaryDirectory() as d:
@@ -184,6 +184,43 @@ class Rebuilding(unittest.TestCase):
         wet = [i for i, c in enumerate(building) if c.endswith(" water")]
         self.assertTrue(wet)
         self.assertGreater(min(wet), max(i for i, c in enumerate(building) if not c.endswith(" water")), building)
+
+    def test_a_hanging_lantern_goes_in_after_its_chain_and_the_block_it_hangs_from(self):
+        # The lantern sorts ahead of its ceiling by position; placed first, it would pop off and drop.
+        hang = [{"box": [1, 2, 1, 1, 2, 1], "block": 'lantern ["hanging"=true]'}, {"box": [1, 3, 1, 1, 3, 1], "block": "iron_chain"},
+                {"box": [0, 4, 0, 3, 4, 3], "block": "glowstone"}, {"box": [1, 1, 5, 1, 1, 5], "block": "red_carpet"}]
+        with tempfile.TemporaryDirectory() as d:
+            cmds = self.run_build(Path(d), features=hang)
+        at = {name: next(i for i, c in enumerate(cmds) if c.endswith(name)) for name in ("glowstone", "iron_chain", '"hanging"=true]', "red_carpet")}
+        self.assertLess(at["glowstone"], at["iron_chain"])
+        self.assertLess(at["iron_chain"], at['"hanging"=true]'])
+        self.assertGreater(at["red_carpet"], max(i for i, c in enumerate(cmds) if c.endswith("smooth_quartz")))
+
+    def test_what_players_made_in_a_keep_is_saved_when_the_season_ends_and_comes_back_with_it(self):
+        tree = [{"box": [20, 1, 12, 20, 4, 12], "block": "spruce_log", "holiday": True},
+                {"box": [19, 5, 11, 21, 5, 13], "block": "glowstone", "holiday": True},
+                {"box": [19, 1, 10, 19, 2, 10], "block": "dark_oak_fence"}]  # a lamp that stays all year
+        keep = {"keeps": [{"name": "tree", "box": [18, 1, 10, 22, 6, 14]}], "features": tree}
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            self.run_build(data, holiday=True, **keep)  # the first build, with the tree up
+            # The season ends: the keep is saved before anything in it changes, then cleared and the lamp put back.
+            cmds = self.run_build(data, holiday=False, **keep)
+            self.assertEqual(cmds[0], "structure save blockyard_test_tree 118 -60 210 122 -55 214 true disk true")
+            self.assertIn("fill 118 -60 210 122 -60 214 air", cmds[1:7])
+            lamp = cmds.index("fill 119 -60 210 119 -59 210 dark_oak_fence")
+            self.assertGreater(lamp, 6)
+            saved = json.loads((data / "house-kept-test.json").read_text())["tree"]
+            self.assertEqual(saved["structure"], "blockyard_test_tree")
+            # Built again with the season off, nothing is saved or cleared.
+            self.assertFalse([c for c in self.run_build(data, holiday=False, **keep) if c.startswith("structure")])
+            # The season starts: the tree goes up, then the saved copy is loaded over it at the box's low corner.
+            loads = [c for c in self.run_build(data, holiday=True, **keep) if c.startswith("structure")]
+            self.assertEqual(loads, ["structure load blockyard_test_tree 118 -60 210"])
+            # A tree redesigned since then gets built as designed; the old copy stays saved.
+            self.run_build(data, holiday=False, **keep)
+            tree[1]["block"] = "sea_lantern"
+            self.assertFalse([c for c in self.run_build(data, holiday=True, **keep) if c.startswith("structure")])
 
     def test_an_overlay_places_its_own_blocks_over_the_lot_and_takes_them_away_again(self):
         with tempfile.TemporaryDirectory() as d:

@@ -621,7 +621,7 @@ def cmd_dashboard(args):
 def cmd_preview(args):
     from . import preview
 
-    for path in preview.run(args.blueprint, args.views):
+    for path in preview.run(args.blueprint, args.views, args.holiday):
         print(path.relative_to(DATA))
 
 
@@ -843,6 +843,7 @@ def main(argv=None):
     pv = sub.add_parser("preview", help="render a house blueprint's floor plans and camera views without building it")
     pv.add_argument("blueprint")
     pv.add_argument("views", nargs="*", help="only these views (default: all)")
+    pv.add_argument("--holiday", action="store_true", help="with the holiday lights and pieces up")
     pv.set_defaults(fn=cmd_preview)
 
     ln = sub.add_parser("lan", help="share LAN discovery between worlds so the Xbox lists them all (runs in the background)")

@@ -54,6 +54,27 @@ COLORS = {
     "crafting_table": "#8a5a32",
     "furnace": "#6d6d6d",
     "torch": "#ffd54a",
+    "lantern": "#e8a74d",
+    "iron_chain": "#3e4453",
+    "chain": "#3e4453",
+    "lectern": "#a2834f",
+    "mangrove_log": "#54432b",
+}
+# Terracotta is muted, not the dye color: lime terracotta is olive.
+TERRACOTTA = {
+    "white": "#d1b2a1", "orange": "#a15325", "magenta": "#95576c", "light_blue": "#706c8a", "yellow": "#ba8523",
+    "lime": "#677534", "pink": "#a14e4e", "gray": "#392a23", "light_gray": "#876b62", "cyan": "#575b5b",
+    "purple": "#764656", "blue": "#4a3b5b", "brown": "#4d3323", "green": "#4c532a", "red": "#8f3d2e", "black": "#251610",
+}
+GLAZED = {
+    "white": "#bcd4ca", "orange": "#d58a3e", "magenta": "#d064bf", "light_blue": "#5fa5d1", "yellow": "#eac058",
+    "lime": "#a2c537", "pink": "#eb9ab5", "gray": "#535a5d", "light_gray": "#90a6a7", "cyan": "#34767d",
+    "purple": "#6d309c", "blue": "#2f408b", "brown": "#77604a", "green": "#75923b", "red": "#b53b35", "black": "#431e20",
+}
+WOODS = {
+    "dark_oak": "#42291a", "oak": "#a2834f", "spruce": "#735531", "birch": "#c0af79", "jungle": "#a07351",
+    "acacia": "#a85a32", "mangrove": "#763631", "cherry": "#e2b2ab", "bamboo": "#c2ad50", "crimson": "#653147",
+    "warped": "#2b6963", "pale_oak": "#e4d9d6",
 }
 DYES = [
     ("light_blue", "#3aafd9"), ("light_gray", "#8e8e86"), ("white", "#e9ecec"), ("orange", "#f07613"),
@@ -82,16 +103,17 @@ def color(name):
         return "#d9a3c4" if "cherry" in name else "#5a8f3a"
     if name.endswith(("_log", "_wood", "_stem")):
         return "#6b5132"
-    if "planks" in name or name.endswith(("_stairs", "_slab", "_fence", "_door")) and any(
-        w in name for w in ("oak", "birch", "spruce", "jungle", "acacia", "mangrove", "cherry", "bamboo")
-    ):
-        return "#b08d57"
-    if any(k in name for k in ("wool", "concrete", "terracotta", "carpet", "stained_glass", "candle", "shulker", "bed")):
+    if "planks" in name or name.endswith(("_stairs", "_slab", "_fence", "_door", "_trapdoor", "_fence_gate")):
+        wood = next((w for w in WOODS if name.startswith(w)), None)  # dark_oak before oak
+        if wood:
+            return WOODS[wood]
+    if "terracotta" in name:
+        table = GLAZED if "glazed" in name else TERRACOTTA
+        return next((hexc for c, hexc in sorted(table.items(), key=lambda kv: -len(kv[0])) if name.startswith(c)), "#985e43")
+    if any(k in name for k in ("wool", "concrete", "carpet", "stained_glass", "candle", "shulker", "bed")):
         for c, hexc in DYES:
             if name.startswith(c):
                 return hexc
-        if "terracotta" in name:
-            return "#985e43"
     if "deepslate" in name or "blackstone" in name or "basalt" in name:
         return "#45454d"
     if "tuff" in name:
