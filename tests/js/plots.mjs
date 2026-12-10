@@ -2,7 +2,8 @@
 import { pathToFileURL } from "node:url";
 import { world, system, fake, fakeSign } from "@minecraft/server";
 
-console.warn = () => {};
+const emitted = [];
+console.warn = (line) => { if (String(line).startsWith("MZ ")) emitted.push(JSON.parse(line.slice(3))); };
 await import(pathToFileURL(process.argv[2]).href);
 system.run = (fn) => fn();
 
@@ -89,4 +90,26 @@ tick();
 result.firstChatAfterRestart = first.chat.length;
 result.thirdWelcome = third.chat;
 result.breakAfterRestart = attempt("beforeBreak", third, block(5, 5));
+
+// The dashboard opens the common areas to everyone: outside the lots anyone builds, and the lots stay
+// their owners'. The switch is saved in the world, so it survives a restart, and switching it back closes them.
+const scriptEvent = (message) => fake.handlers.scriptEvent({ id: "mz:common_build", message });
+const startedClosed = emitted.filter((e) => e.e === "plots").map((e) => e.common);
+scriptEvent("on");
+result.common = {
+  startedClosed,
+  placeOpenLand: attempt("beforeInteract", third, block(50, 50), { blockFace: "Up", itemStack: stone }),
+  breakOpenLand: attempt("beforeBreak", third, block(50, 50)),
+  breakOthersLot: attempt("beforeBreak", third, block(5, 5)),
+};
+fake.intervals.length = 0;
+await import(pathToFileURL(process.argv[2]).href + "?restarted-open");
+system.run = (fn) => fn();
+tick();
+result.common.afterRestart = attempt("beforeBreak", third, block(50, 50));
+result.common.reportedOpen = emitted.filter((e) => e.e === "plots").at(-1).common;
+scriptEvent("off");
+result.common.closed = attempt("beforeBreak", third, block(50, 50));
+result.common.events = emitted.filter((e) => e.e === "common_build").map((e) => e.on);
+result.common.told = world.messages;
 console.log(JSON.stringify(result));

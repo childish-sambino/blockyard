@@ -368,11 +368,12 @@ class WorldView:
             "sessions": sessions,
             "feed": feed,
             "board": A.board(events),
+            "common_build": A.common_build(events),
             "floors": maze.site.floors if maze.enabled else None,
             "pins": json.loads(self.pins.read_text()) if self.pins.exists() else [],
             "map": {"x1": x1, "z1": z1, "x2": x2, "z2": z2, "maze": maze.box(maze.site.maze_box) if maze.enabled else None,
                     "snapshot": snaps[-1].name if snaps else None},
-            "snapshots": [{"name": p.name, "time": B.stamp_of(p).strftime("%a %-I:%M %p"), "tag": B.tag_of(p)} for p in reversed(snaps)],
+            "snapshots": [{"name": p.name, "time": stamp(B.stamp_of(p)), "tag": B.tag_of(p)} for p in reversed(snaps)],
         }
 
     def act(self, player, action, text=""):
@@ -409,6 +410,15 @@ class WorldView:
             S.send([c.format(p=sel) for c in SPOOKS[action]], name=self.world_name)
             return f"Sent {SPOOK_NAMES[action]} to {player}"
         raise ValueError(f"unknown action {action!r}")
+
+    def set_common_build(self, on):
+        """Let everyone build outside the lots, or only the admins. The world script saves it and reports back."""
+        if A.common_build(A.load(self.world_name)) is None:
+            raise ValueError("This world has no lots, so everywhere is open already")
+        if not S.running(self.world_name):
+            raise ValueError("Start the world first; the switch lives in the world itself")
+        S.send([f"scriptevent mz:common_build {'on' if on else 'off'}"], name=self.world_name)
+        return "Everyone can build in the common areas" if on else "Only the admins can build in the common areas"
 
     def _whisper(self, sel, said):
         S.send([f"title {sel} times 10 70 20", f"title {sel} subtitle §d{said}", f"title {sel} title {WHISPER}",
@@ -470,7 +480,7 @@ class WorldView:
         if snap is None:
             return "<p>No snapshots yet.</p>"
         box = ((lo[0] - 4, max(lo[1] - 3, -64), lo[2] - 4), (hi[0] + 4, hi[1] + 4, hi[2] + 4))
-        sub = f"as of {B.stamp_of(snap).strftime('%a %-I:%M %p')}"
+        sub = f"as of {stamp(B.stamp_of(snap))}"
         return R.viewer_html(self.snapshot_world(snap), box, title, sub)
 
     def change_view(self, since, i):
@@ -478,7 +488,7 @@ class WorldView:
         c = found[i]
         lo, hi = c["lo"], c["hi"]
         box = ((lo[0] - 4, max(lo[1] - 3, -64), lo[2] - 4), (hi[0] + 4, hi[1] + 4, hi[2] + 4))
-        sub = f"changes between {B.stamp_of(before).strftime('%a %-I:%M %p')} and {B.stamp_of(after).strftime('%a %-I:%M %p')}"
+        sub = f"changes between {stamp(B.stamp_of(before))} and {stamp(B.stamp_of(after))}"
         return R.viewer_html(self.snapshot_world(after), box, "What changed", sub, changed=set(c["positions"]))
 
 
@@ -591,7 +601,14 @@ def static_file(rel):
 
 
 def local(ts):
-    return A.when(ts).astimezone().strftime("%a %-I:%M %p")
+    return stamp(A.when(ts))
+
+
+def stamp(dt, now=None):
+    """Local time with its date, and the year once it's from another year: "Thu Dec 10, 2:05 PM"."""
+    dt = dt.astimezone()
+    now = now or datetime.now().astimezone()
+    return dt.strftime("%a %b %-d, %-I:%M %p" if dt.year == now.year else "%a %b %-d, %Y, %-I:%M %p")
 
 
 def make_handler(dashboard):
@@ -672,6 +689,13 @@ def make_handler(dashboard):
                     self.send(json.dumps({"name": p.name}), "application/json")
                 elif url.path == "/api/power":
                     self.power_post()
+                elif url.path == "/api/common_build":
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    try:
+                        said = dashboard.view(q.get("w")).set_common_build(bool(body.get("on")))
+                        self.send(json.dumps({"ok": True, "said": said}), "application/json")
+                    except ValueError as e:
+                        self.send(json.dumps({"ok": False, "said": str(e)}), "application/json")
                 else:
                     self.send("not found", code=404)
             except Exception as e:

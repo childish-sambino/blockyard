@@ -24,6 +24,8 @@ export const world = {
   players: [],
   entities: [],
   getAllPlayers: () => world.players,
+  messages: [],
+  sendMessage: (t) => world.messages.push(t),
   getPlayers: ({ tags = [] } = {}) => world.players.filter((p) => tags.every((t) => p.tags.includes(t))),
   blocks: new Map(), // "x,y,z" -> block; a missing key is a chunk that isn't loaded, unless `loaded` is set
   loaded: false,

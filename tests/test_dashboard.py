@@ -85,6 +85,16 @@ class ActivityLog(unittest.TestCase):
         self.assertEqual([end for _, _, end in A.sessions(events)],
                          ["2026-11-21T18:38:01.000000000Z", "2026-11-21T19:27:54.000000000Z", None])
 
+    def test_the_common_areas_switch_follows_what_the_world_last_reported(self):
+        self.assertIsNone(A.common_build([{"e": "join", "n": "A", "ts": "t1"}]))  # no lots: nothing to switch
+        events = [{"e": "plots", "n": 3, "ts": "t1"}]  # a script from before the switch reports no setting: closed
+        self.assertIs(A.common_build(events), False)
+        events.append({"e": "common_build", "on": True, "ts": "t2"})
+        self.assertIs(A.common_build(events), True)
+        events.append({"e": "plots", "n": 3, "common": True, "ts": "t3"})  # a restart reports it again
+        self.assertIs(A.common_build(events), True)
+        self.assertEqual([f["text"] for f in A.feed(events)], ["Everyone can build in the common areas"])
+
     def test_building_is_grouped_by_player_place_and_time(self):
         events = []
         # A tower of 60 gold blocks over a couple of minutes.
@@ -197,6 +207,15 @@ class Plots(unittest.TestCase):
         self.assertEqual(signs["first"], {"Front": "§lFirst", "Back": "§lFirst"})
         self.assertEqual(signs["second"]["Front"], "§lSecond")
         self.assertTrue(signs["waxed"])
+        # The dashboard's switch opens the common areas to everyone, lots stay their owners', and it lasts a restart.
+        c = r["common"]
+        self.assertEqual(set(c["startedClosed"]), {False})
+        self.assertEqual([c["placeOpenLand"], c["breakOpenLand"], c["afterRestart"]], ["allowed"] * 3)
+        self.assertIn("First's lot", c["breakOthersLot"])
+        self.assertTrue(c["reportedOpen"])
+        self.assertIn("only build on your own lot", c["closed"])
+        self.assertEqual(c["events"], [True, False])
+        self.assertEqual(len(c["told"]), 2)
 
     def test_newcomers_past_the_last_lot_get_new_ones_west_along_the_street_up_to_the_cap(self):
         lots = [{"area": [x, 0, x + 9, 9], "label": color} for x, color in ((0, "blue"), (-10, "lime"))]
@@ -495,7 +514,7 @@ class DashboardGuard(unittest.TestCase):
 
         for path in ("/", "/api/worlds", "/api/state", "/static/ui.css"):
             self.assertEqual(status("GET", path, "evil.example:8766"), 403, path)
-        for path in ("/api/action", "/api/snapshot", "/api/power"):
+        for path in ("/api/action", "/api/snapshot", "/api/power", "/api/common_build"):
             self.assertEqual(status("POST", path, "localhost:8766"), 403, path)  # no X-Blockyard
             self.assertEqual(status("POST", path, "evil.example:8766", {"X-Blockyard": "1"}), 403, path)
         dash.assert_not_called()

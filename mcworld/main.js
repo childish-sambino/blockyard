@@ -221,12 +221,15 @@ function clearCrumbsOf(name) {
 // Lots along the street. The first time a player shows up, they get the next free lot; after that its
 // blocks are theirs: anyone can walk through, but only the owner and the admins can break or place
 // there. Free lots wait for the next newcomer. Everywhere outside the lots (the streets, the parks, the
-// houses) belongs to the admins: others can walk, open doors and use things there, but not build.
+// houses) belongs to the admins: others can walk, open doors and use things there, but not build,
+// unless the dashboard has opened the common areas to everyone (saved in the world, off at first).
 const plots = [...(CONFIG.plots || [])];
 const admins = new Set(CONFIG.admins || []);
 const OWNERS_KEY = "mz_plot_owners";
 const GROWN_KEY = "mz_grown_plots";
+const COMMON_KEY = "mz_common_build";
 let owners = null; // lot index -> owner, saved in the world; read on the first tick
+let commonBuild = false;
 
 // When every lot is taken, a newcomer gets a new one, up to grow.max lots in all. They go on past the
 // last ones along the street, alternating sides (grow.rows), and are saved in the world after the
@@ -236,6 +239,7 @@ const grow = CONFIG.grow;
 const fixed = plots.length;
 
 function loadOwners() {
+  commonBuild = world.getDynamicProperty(COMMON_KEY) === true;
   try {
     owners = JSON.parse(world.getDynamicProperty(OWNERS_KEY) || "{}");
   } catch {
@@ -324,6 +328,15 @@ function tickGrown() {
   });
 }
 
+// The dashboard switches building in the common areas with `scriptevent mz:common_build on|off`.
+function setCommonBuild(on) {
+  if (!owners) loadOwners();
+  commonBuild = on;
+  world.setDynamicProperty(COMMON_KEY, on);
+  emit("common_build", { on });
+  world.sendMessage(on ? "§aEveryone can build in the common areas now." : "§eOnly the admins can build in the common areas now.");
+}
+
 const ownerOf = (i) => plots[i].owner || owners?.[i];
 
 function plotAt(x, z) {
@@ -358,7 +371,7 @@ function guard(event, player, ...spots) {
   for (const { x, z, dimension } of spots) {
     if (dimension && dimension.id !== "minecraft:overworld") continue;
     const plot = plotAt(x, z);
-    if (plot?.owner === player.name) continue;
+    if (plot?.owner === player.name || (!plot && commonBuild)) continue;
     if (!plot) return refuse(event, player, "§cYou can only build on your own lot.");
     return refuse(event, player, plot.owner ? `§cThis is ${plot.owner}'s lot. Only ${plot.owner} can build here.` : "§cThis lot is waiting for a new neighbor.");
   }
@@ -422,7 +435,10 @@ if (plots.length || grow) {
     guard(e, e.player, e.block, { x: e.block.x + dx, z: e.block.z + dz, dimension: e.block.dimension });
   });
   system.runInterval(tickPlots, 10);
-  system.run(() => emit("plots", { n: plots.length }));
+  system.run(() => {
+    if (!owners) loadOwners();
+    emit("plots", { n: plots.length, common: commonBuild });
+  });
 }
 
 // --- roller coaster ---------------------------------------------------------------
@@ -636,6 +652,10 @@ system.afterEvents.scriptEventReceive.subscribe(
     }
     if (name === "clear_crumbs") {
       if (player && CONFIG.crumbs) clearCrumbsOf(player.name);
+      return;
+    }
+    if (name === "common_build") {
+      if (plots.length || grow) setCommonBuild(message.trim() === "on");
       return;
     }
     if (name === "show_board") {

@@ -86,7 +86,7 @@
   [role=tab]:hover { background: transparent; color: var(--bone); }
   [role=tab][aria-selected=true] { color: var(--bone); border-bottom-color: var(--bone); }
   .feed { max-height: 520px; overflow: auto; overscroll-behavior: contain; }
-  .item { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .item { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
   .item:first-child { border-top: 0; }
   .item .t { color: var(--dim); font-size: 13px; padding-top: 1px; }
   .item.win .txt { color: var(--gold); }
@@ -110,6 +110,10 @@
     <span class="state" id="status">…</span>
     <label class="switch"><input type="checkbox" role="switch" id="power" aria-label="Run this world's server"><span></span></label>
     <button id="cancelstop" type="button" hidden>Cancel stop</button>
+  </div>
+  <div class="run" id="commonwrap" hidden>
+    <label class="switch"><input type="checkbox" role="switch" id="common"><span></span></label>
+    <label for="common" id="commonlabel">Everyone can build in common areas</label>
   </div>
   <span class="spacer"></span>
   <span class="muted" id="snapinfo"></span>
@@ -266,6 +270,34 @@ $("power").addEventListener("change", async () => {
   if (r.ok && r.worlds) { applyWorlds(r.worlds); return; }
   if (!r.ok) { sw.checked = !on; if (!r.online) toast(r.error || "couldn't change it", false); }
   tick();
+});
+
+// --- who may build outside the lots: the world script keeps the setting and reports it back ----------
+
+let commonPending = 0;  // until this, keep the switch where it was flipped rather than where the log last said
+
+function renderCommon(state) {
+  const sw = $("common");
+  $("commonwrap").hidden = state.common_build == null;
+  if (state.common_build == null) return;
+  if (Date.now() > commonPending) sw.checked = state.common_build;
+  sw.disabled = !state.running;
+  $("commonwrap").title = state.running ? "Outside the lots: on, anyone builds; off, only the admins" : "Start the world to change this";
+}
+
+$("common").addEventListener("change", async () => {
+  const sw = $("common"), on = sw.checked;
+  sw.disabled = true;
+  let r;
+  try {
+    r = await fetch(withW("/api/common_build"), { method: "POST", headers: { "Content-Type": "application/json", "X-Blockyard": "1" },
+                                                 body: JSON.stringify({ on }) }).then((x) => x.json());
+  } catch {
+    r = { ok: false, said: "couldn't reach the dashboard (it may be restarting); try again" };
+  }
+  sw.disabled = false;
+  if (r.ok) commonPending = Date.now() + 6000; else sw.checked = !on;
+  toast(r.said, r.ok);
 });
 
 // --- players: one row per player, built once and updated in place so clicks and typing survive the refresh ----
@@ -578,6 +610,7 @@ async function tick() {
     document.title = plain(state.title);
     lastState = state;
     renderRun(state);
+    renderCommon(state);
     renderMap(state); renderPlayers(state); renderBoard(state); renderHistory(state); renderSnapshots(state);
   } catch (e) {
     $("status").className = "state bad";

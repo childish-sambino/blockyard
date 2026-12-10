@@ -196,6 +196,17 @@ def death_text(e):
     return DEATHS.get(e.get("cause"), "died")
 
 
+def common_build(events):
+    """Whether everyone may build outside the lots, as the world script last reported; None for a world with no lots."""
+    on = None
+    for e in events:
+        if e["e"] == "plots":
+            on = bool(e.get("common"))
+        elif e["e"] == "common_build":
+            on = bool(e.get("on"))
+    return on
+
+
 def feed(events, describe=lambda x, y, z: ""):
     """Readable activity, newest first: [{ts, n, text, kind, (box)}]."""
     out = []
@@ -222,6 +233,9 @@ def feed(events, describe=lambda x, y, z: ""):
             out.append({"ts": e["ts"], "n": n, "kind": "join", "text": f"moved into the lot with the {e.get('m', '')} border"})
         elif kind == "death":
             out.append({"ts": e["ts"], "n": n, "kind": "death", "text": f"{death_text(e)} {describe(e.get('x'), e.get('y'), e.get('z'))}".strip()})
+        elif kind == "common_build":
+            out.append({"ts": e["ts"], "n": None, "kind": "setting",
+                        "text": "Everyone can build in the common areas" if e.get("on") else "Only the admins can build in the common areas"})
         elif kind == "new_maze":
             out.append({"ts": e["ts"], "n": None, "kind": "maze", "text": "A new maze was built"})
     for g in builds(events):
