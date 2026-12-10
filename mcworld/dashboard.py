@@ -605,10 +605,11 @@ def local(ts):
 
 
 def stamp(dt, now=None):
-    """Local time with its date, and the year once it's from another year: "Thu Dec 10, 2:05 PM"."""
+    """Local time with its date: "Thu Dec 10, 2:05 PM", or "Dec 31, 2026, 9:02 PM" from another year, which
+    trades the weekday for the year so it fits the feed's time column on one line."""
     dt = dt.astimezone()
     now = now or datetime.now().astimezone()
-    return dt.strftime("%a %b %-d, %-I:%M %p" if dt.year == now.year else "%a %b %-d, %Y, %-I:%M %p")
+    return dt.strftime("%a %b %-d, %-I:%M %p" if dt.year == now.year else "%b %-d, %Y, %-I:%M %p")
 
 
 def make_handler(dashboard):

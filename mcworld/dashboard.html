@@ -86,9 +86,9 @@
   [role=tab]:hover { background: transparent; color: var(--bone); }
   [role=tab][aria-selected=true] { color: var(--bone); border-bottom-color: var(--bone); }
   .feed { max-height: 520px; overflow: auto; overscroll-behavior: contain; }
-  .item { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .item { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
   .item:first-child { border-top: 0; }
-  .item .t { color: var(--dim); font-size: 13px; padding-top: 1px; }
+  .item .t { color: var(--dim); font-size: 13px; padding-top: 1px; white-space: nowrap; }
   .item.win .txt { color: var(--gold); }
   .item.death .txt { color: var(--redstone); }
   .item .who { font: 400 16px var(--display); }
@@ -274,20 +274,39 @@ $("power").addEventListener("change", async () => {
 
 // --- who may build outside the lots: the world script keeps the setting and reports it back ----------
 
-let commonPending = 0;  // until this, keep the switch where it was flipped rather than where the log last said
+const COMMON_LABEL = "Everyone can build in common areas";
+const COMMON_WAIT = 10000;  // how long the world has to report the change back before the page says it didn't
+let commonPending = null;  // {on, until}: a flip sent, or being sent, that the world hasn't confirmed yet
 
 function renderCommon(state) {
-  const sw = $("common");
+  const sw = $("common"), label = $("commonlabel");
   $("commonwrap").hidden = state.common_build == null;
   if (state.common_build == null) return;
-  if (Date.now() > commonPending) sw.checked = state.common_build;
-  sw.disabled = !state.running;
+  const p = commonPending;
+  if (p && p.until && state.common_build === p.on) {
+    commonPending = null;
+    toast(p.on ? "Everyone can build in the common areas now" : "Only the admins can build in the common areas now", true);
+  } else if (p && p.until && Date.now() > p.until) {
+    commonPending = null;
+    toast("The world didn't confirm the change. Restart it so it loads the newest world script, then try again.", false);
+  }
+  if (commonPending) {
+    sw.checked = commonPending.on;
+    sw.disabled = true;
+    label.textContent = commonPending.on ? "Opening the common areas…" : "Closing the common areas…";
+  } else {
+    sw.checked = state.common_build;
+    sw.disabled = !state.running;
+    label.textContent = COMMON_LABEL;
+  }
   $("commonwrap").title = state.running ? "Outside the lots: on, anyone builds; off, only the admins" : "Start the world to change this";
 }
 
+// The switch only shows the new setting once the world reports it back in its log.
 $("common").addEventListener("change", async () => {
   const sw = $("common"), on = sw.checked;
-  sw.disabled = true;
+  commonPending = { on };
+  if (lastState) renderCommon(lastState);
   let r;
   try {
     r = await fetch(withW("/api/common_build"), { method: "POST", headers: { "Content-Type": "application/json", "X-Blockyard": "1" },
@@ -295,9 +314,13 @@ $("common").addEventListener("change", async () => {
   } catch {
     r = { ok: false, said: "couldn't reach the dashboard (it may be restarting); try again" };
   }
-  sw.disabled = false;
-  if (r.ok) commonPending = Date.now() + 6000; else sw.checked = !on;
-  toast(r.said, r.ok);
+  if (r.ok) {
+    commonPending = { on, until: Date.now() + COMMON_WAIT };
+  } else {
+    commonPending = null;
+    toast(r.said, false);
+  }
+  if (lastState) renderCommon(lastState);
 });
 
 // --- players: one row per player, built once and updated in place so clicks and typing survive the refresh ----
